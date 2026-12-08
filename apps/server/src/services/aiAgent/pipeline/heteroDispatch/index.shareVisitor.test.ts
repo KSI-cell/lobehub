@@ -1,7 +1,7 @@
 import {
   lobeHubIdentityPrompt,
   remoteViewerFilePrompt,
-  shareVisitorWorkPrompt,
+  shareVisitorContextPrompt,
 } from '@lobechat/heterogeneous-agents';
 import { ChatErrorType } from '@lobechat/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -194,15 +194,17 @@ describe('dispatchHeteroAgent — share visitor run', () => {
     );
   });
 
-  // The visitor runs the creator's agent on the creator's machine: a report
-  // written there reaches them only as a Work. Nobody else gets the rule.
-  it('tells only a share visitor run to register its deliverables as Works', async () => {
+  // The visitor runs the creator's agent on the creator's machine, whose own
+  // instructions describe the creator. Every visitor turn says who is writing
+  // and that deliverables reach them only as Works; nobody else gets it, and it
+  // rides the turn rather than the system prompt so every `lh` version carries it.
+  it('opens every share visitor turn with the visitor context and denies its permission requests', async () => {
     await dispatchHeteroAgent(createDeps(), createCtx(deviceConfig), input);
-    expect(mocks.dispatchAgentRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        systemPrompt: `${lobeHubIdentityPrompt}\n\n${remoteViewerFilePrompt}\n\n${shareVisitorWorkPrompt}`,
-      }),
-    );
+    const [visitorRun] = mocks.dispatchAgentRun.mock.calls.at(-1)!;
+    expect(visitorRun.systemContext.startsWith(shareVisitorContextPrompt)).toBe(true);
+    expect(visitorRun.systemPrompt).toBe(`${lobeHubIdentityPrompt}\n\n${remoteViewerFilePrompt}`);
+    // Nobody may approve actions on the owner's machine for the visitor.
+    expect(visitorRun.denyToolPermissions).toBe(true);
 
     mocks.dispatchAgentRun.mockClear();
     await dispatchHeteroAgent(
@@ -210,11 +212,9 @@ describe('dispatchHeteroAgent — share visitor run', () => {
       { ...createCtx(deviceConfig), shareGate: undefined },
       input,
     );
-    expect(mocks.dispatchAgentRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        systemPrompt: `${lobeHubIdentityPrompt}\n\n${remoteViewerFilePrompt}`,
-      }),
-    );
+    const [ownerRun] = mocks.dispatchAgentRun.mock.calls.at(-1)!;
+    expect(ownerRun.systemContext ?? '').not.toContain(shareVisitorContextPrompt);
+    expect(ownerRun.denyToolPermissions).toBeUndefined();
   });
 
   it('refuses to fall back to the cloud sandbox and never spawns one', async () => {

@@ -111,7 +111,7 @@ export {
   buildHeterogeneousSystemPrompt,
   lobeHubIdentityPrompt,
   remoteViewerFilePrompt,
-  shareVisitorWorkPrompt,
+  shareVisitorContextPrompt,
 } from './lobeHubSystemPrompt';
 export type {
   CreateAssistantIntent,
