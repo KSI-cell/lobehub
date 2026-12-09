@@ -200,6 +200,8 @@ export const compressContext =
 
       const compressionPayload = await compression.buildPrompt({
         existingSummary: compressionResult.existingSummary,
+        // The kept tail and the latest user message are re-injected after the summary.
+        hasKeptRecentHistory: keptTailIds.size > 0 || preservedMessages.length > 0,
         messages: compressionResult.messagesToSummarize,
       });
 
