@@ -107,6 +107,16 @@ export interface GeneralAgentConfig {
    * When enabled and triggered, ALL messages are compressed into a single MessageGroup summary.
    */
   compressionConfig?: {
+    /**
+     * How long the model's prompt cache stays warm after a request. Leave unset when unknown
+     * (e.g. DeepSeek's hours-long disk cache): the cold-cache threshold then never applies.
+     */
+    cacheTtlMs?: number;
+    /**
+     * Token threshold that triggers compression once the provider prompt cache has expired
+     * (default: 80k). Set 0 to disable the cold-cache trigger.
+     */
+    coldCacheThresholdTokens?: number;
     /** Whether context compression is enabled (default: true) */
     enabled?: boolean;
     /** Model's max context window token count (default: 128k) */

@@ -121,6 +121,10 @@ export interface Agent {
 // ── Payloads ──────────────────────────────────────────────
 
 export interface CompressionBudget {
+  /** Prompt cache lifetime of the model; without it the cold-cache threshold never applies. */
+  cacheTtlMs?: number;
+  /** Lower threshold applied once the provider prompt cache has expired; see `TokenCountOptions`. */
+  coldCacheThresholdTokens?: number;
   driftMultiplier?: number;
   existingSummary?: string;
   maxWindowToken?: number;

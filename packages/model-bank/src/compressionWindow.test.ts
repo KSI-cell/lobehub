@@ -72,6 +72,32 @@ describe('resolveCompressionWindowTokens', () => {
     );
   });
 
+  it('prefers the card override over the pricing-derived window', () => {
+    expect(
+      resolveCompressionWindowTokens({
+        contextWindowTokens: 1_000_000,
+        pricing: fixedInput,
+        settings: { compressionWindowTokens: 400_000 },
+      }),
+    ).toBe(400_000);
+    expect(
+      resolveCompressionWindowTokens({
+        contextWindowTokens: 1_050_000,
+        pricing: tieredInput(272_000),
+        settings: { compressionWindowTokens: 150_000 },
+      }),
+    ).toBe(150_000);
+  });
+
+  it('caps the card override at the hard limit', () => {
+    expect(
+      resolveCompressionWindowTokens({
+        contextWindowTokens: 128_000,
+        settings: { compressionWindowTokens: 400_000 },
+      }),
+    ).toBe(128_000);
+  });
+
   it('returns undefined without a hard limit', () => {
     expect(resolveCompressionWindowTokens({ pricing: tieredInput(272_000) })).toBeUndefined();
   });

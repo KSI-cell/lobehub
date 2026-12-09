@@ -10,6 +10,14 @@ import type { MessageContextAccounting, UIChatMessage } from '@lobechat/types';
  */
 export interface TokenCountOptions {
   /**
+   * Lower token threshold applied instead of the window threshold when the provider prompt
+   * cache has expired (see {@link PostContextCompressionCheckInput.cacheCold}). The next call
+   * rewrites the whole prefix at full (or cache-write) price either way, so compressing first
+   * rebuilds the cache on a much shorter prefix. Ignored while it is not below the window
+   * threshold, and when unset.
+   */
+  coldCacheThresholdTokens?: number;
+  /**
    * Optional drift multiplier override forwarded to {@link countContextTokens}.
    * Default {@link DEFAULT_DRIFT_MULTIPLIER} (1.25).
    */
@@ -33,6 +41,12 @@ export interface TokenCountOptions {
    */
   tools?: unknown[];
 }
+
+/**
+ * Default cold-cache threshold: once the prompt cache has expired, compress contexts above 80k
+ * tokens before rebuilding the cache, instead of rewriting a 200k–300k prefix.
+ */
+export const DEFAULT_COLD_CACHE_THRESHOLD_TOKENS = 80_000;
 
 /** Default max context window (128k tokens) */
 export const DEFAULT_MAX_CONTEXT = 128_000;
@@ -176,6 +190,11 @@ export function shouldCompress(
 }
 
 export interface PostContextCompressionCheckInput {
+  /**
+   * The provider prompt cache has expired since the last LLM request, so this call pays a full
+   * prefix rewrite. Enables {@link TokenCountOptions.coldCacheThresholdTokens}.
+   */
+  cacheCold?: boolean;
   /** Final request payload token accounting produced by ContextBuilder.build() */
   contextAccounting: MessageContextAccounting;
   /** Raw conversation messages before context engineering (used to exclude latest user / single summary) */
@@ -195,6 +214,7 @@ export interface PostContextCompressionCheckInput {
  * and reductions from `StaleToolResultTrimProcessor` / `HistoryTruncateProcessor`.
  */
 export function shouldCompressAfterContextBuild({
+  cacheCold,
   contextAccounting,
   messages,
   options = {},
@@ -202,8 +222,19 @@ export function shouldCompressAfterContextBuild({
 }: PostContextCompressionCheckInput): Pick<
   CompressionCheckResult,
   'currentTokenCount' | 'needsCompression' | 'threshold'
-> {
-  const threshold = getCompressionThreshold(options);
+> & {
+  /** `cold-cache` when the lower cold-cache threshold applied, `window` otherwise. */
+  trigger: 'cold-cache' | 'window';
+} {
+  const windowThreshold = getCompressionThreshold(options);
+  const coldThreshold = options.coldCacheThresholdTokens;
+  const coldApplies =
+    !!cacheCold &&
+    coldThreshold !== undefined &&
+    coldThreshold > 0 &&
+    coldThreshold < windowThreshold;
+  const threshold = coldApplies ? coldThreshold : windowThreshold;
+  const trigger = coldApplies ? 'cold-cache' : 'window';
   const driftMultiplier = options.driftMultiplier ?? DEFAULT_DRIFT_MULTIPLIER;
   const currentTokenCount = contextAccounting.total;
   const adjustedTotal = Math.ceil(currentTokenCount * driftMultiplier);
@@ -240,5 +271,6 @@ export function shouldCompressAfterContextBuild({
     currentTokenCount,
     needsCompression,
     threshold,
+    trigger,
   };
 }

@@ -31,6 +31,9 @@ export const lobechatModelRuntimeModule = () => ({
     return {};
   }),
   getModelPropertyWithFallback: vi.fn(),
+  resolvePromptCacheTTLSeconds: vi.fn((model: string) =>
+    model.startsWith('claude-') ? 300 : undefined,
+  ),
   // `llmErrorClassification.ts` reads these at module-load time; an empty
   // spec map is fine here because this suite never exercises the runtime
   // retry classifier path.

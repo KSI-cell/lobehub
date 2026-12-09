@@ -12,11 +12,14 @@ import {
 import { DASHBOARD_DRY_RUN_AUDIT } from '@lobechat/builtin-tool-dashboard';
 import { LocalSystemIdentifier } from '@lobechat/builtin-tool-local-system';
 import { dynamicInterventionAudits } from '@lobechat/builtin-tools/dynamicInterventionAudits';
-import { getModelPropertyWithFallback } from '@lobechat/model-runtime';
+import {
+  getModelPropertyWithFallback,
+  resolvePromptCacheTTLSeconds,
+} from '@lobechat/model-runtime';
 import { type UIChatMessage } from '@lobechat/types';
 import { RequestTrigger } from '@lobechat/types';
 import debug from 'debug';
-import type { Pricing } from 'model-bank';
+import type { AiModelSettings, Pricing } from 'model-bank';
 import { resolveCompressionWindowTokens } from 'model-bank/compressionWindow';
 
 import { AgentInboxModel } from '@/database/models/agentInbox';
@@ -290,8 +293,16 @@ export async function createAgentRuntime(
             'pricing',
             modelRuntimeConfig.provider,
           ),
+          settings: await getModelPropertyWithFallback<AiModelSettings | undefined>(
+            modelRuntimeConfig.model,
+            'settings',
+            modelRuntimeConfig.provider,
+          ),
         })
       : undefined;
+  const promptCacheTtlSeconds = modelRuntimeConfig?.model
+    ? resolvePromptCacheTTLSeconds(modelRuntimeConfig.model)
+    : undefined;
 
   const world = state?.world;
   const origin = state?.origin;
@@ -302,6 +313,8 @@ export async function createAgentRuntime(
   const generalConfig = {
     agentConfig: world?.agent,
     compressionConfig: {
+      // Enables the cold-cache compression trigger; unknown lifetimes leave it off.
+      ...(promptCacheTtlSeconds !== undefined && { cacheTtlMs: promptCacheTtlSeconds * 1000 }),
       enabled: world?.agent?.chatConfig?.enableContextCompression ?? true,
       maxWindowToken: compressionWindowTokens,
     },

@@ -269,6 +269,59 @@ describe('AgentRuntimeService', () => {
       expect(capturedConfig.compressionConfig.maxWindowToken).toBe(expected);
     });
 
+    it('prefers the card settings override for the compression window', async () => {
+      // contextWindowTokens, then pricing, then settings
+      vi.mocked(getModelPropertyWithFallback)
+        .mockResolvedValueOnce(1_000_000)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({ compressionWindowTokens: 400_000 });
+
+      let capturedConfig: any;
+      const serviceWithFactory = new AgentRuntimeService(mockDb, mockUserId, {
+        agentFactory: (config) => {
+          capturedConfig = config;
+          return { runner: vi.fn() } as any;
+        },
+      });
+
+      await (serviceWithFactory as any).createAgentRuntime({
+        agentState: {
+          world: { agent: { chatConfig: { enableContextCompression: true } } as any },
+          modelRuntimeConfig: { model: 'claude-sonnet-5-5', provider: 'lobehub' },
+        },
+        operationId: 'test-operation-1',
+        stepIndex: 1,
+      });
+
+      expect(capturedConfig.compressionConfig.maxWindowToken).toBe(400_000);
+    });
+
+    it.each([
+      { expected: 300_000, model: 'claude-sonnet-5-5' },
+      { expected: undefined, model: 'deepseek-v4' },
+    ])('passes the prompt cache TTL of $model to compression', async ({ expected, model }) => {
+      vi.mocked(getModelPropertyWithFallback).mockResolvedValueOnce(1_000_000);
+
+      let capturedConfig: any;
+      const serviceWithFactory = new AgentRuntimeService(mockDb, mockUserId, {
+        agentFactory: (config) => {
+          capturedConfig = config;
+          return { runner: vi.fn() } as any;
+        },
+      });
+
+      await (serviceWithFactory as any).createAgentRuntime({
+        agentState: {
+          world: { agent: { chatConfig: { enableContextCompression: true } } as any },
+          modelRuntimeConfig: { model, provider: 'lobehub' },
+        },
+        operationId: 'test-operation-1',
+        stepIndex: 1,
+      });
+
+      expect(capturedConfig.compressionConfig.cacheTtlMs).toBe(expected);
+    });
+
     it('should fall back to undefined maxWindowToken when model lookup misses', async () => {
       vi.mocked(getModelPropertyWithFallback).mockResolvedValueOnce(undefined);
 

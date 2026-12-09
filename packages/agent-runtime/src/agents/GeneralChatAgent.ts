@@ -43,6 +43,11 @@ import { selectSecurityBlacklist, selectUserInterventionConfig } from '../utils/
 import { getCompressionThreshold } from '../utils/tokenCounter';
 import { buildToolCallBudgetContent, TOOL_CALL_BUDGET_REASON } from '../utils/toolCallRepeatGuard';
 import {
+  findExistingSummary,
+  getCompressionBudget,
+  getCompressionThresholdRatio,
+} from './compressionBudget';
+import {
   findCurrentTurnPendingToolMessages,
   isFoldedAssistantGroup,
   pendingToolMessagesFromGroup,
@@ -74,10 +79,6 @@ const UNRESOLVED_TOOL_REASON = 'tool_name_unresolved';
 const UNRESOLVED_TOOL_FEEDBACK_LIMIT = 2;
 const UNRESOLVED_TOOL_STOP_NOTE = `Stopped after ${UNRESOLVED_TOOL_FEEDBACK_LIMIT + 1} consecutive replies called tools that do not exist.`;
 const PLUGIN_SCHEMA_SEPARATOR = '____';
-// Leave 35% of the model window for server-side context engineering (system
-// role, knowledge, memories, skills, etc.) and the model's completion. The
-// initial 50% threshold still supplies the lower side of the hysteresis band.
-const DEFAULT_RECOMPRESSION_THRESHOLD_RATIO = 0.65;
 
 /** Finish reason of a force-finished run, by the limit that started the wrap-up. */
 const forceFinishReason = (state: AgentState) =>
@@ -497,48 +498,6 @@ export class GeneralChatAgent implements Agent {
   }
 
   /**
-   * Find existing compression summary from messages
-   * Looks for MessageGroup with type 'compression' and extracts its content
-   */
-  private findExistingSummary(messages: any[]): string | undefined {
-    const compressedGroupSummaries = messages
-      .filter(
-        (message) =>
-          (message.role === 'compressedGroup' || message.messageGroupType === 'compression') &&
-          message.content,
-      )
-      .map((message) => message.content as string);
-
-    if (compressedGroupSummaries.length > 0) return compressedGroupSummaries.join('\n\n');
-
-    // Keep compatibility with the legacy system-message summary representation.
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const msg = messages[index];
-      if (msg.role === 'system' && msg.metadata?.compressionSummary) {
-        return msg.content;
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * Use hysteresis after the first compression. A freshly compressed context can
-   * sit just below the ordinary threshold; applying the same threshold again
-   * makes one small tool result trigger another compression before the model can
-   * act on it. Keep the initial threshold conservative, then allow the compressed
-   * context to grow to a higher watermark before compressing it again.
-   */
-  private getCompressionThresholdRatio(messages: any[]): number | undefined {
-    const initialRatio = this.config.compressionConfig?.thresholdRatio;
-    if (!this.findExistingSummary(messages)) return initialRatio;
-
-    const configuredRecompressionRatio = this.config.compressionConfig?.recompressionThresholdRatio;
-    if (configuredRecompressionRatio !== undefined) return configuredRecompressionRatio;
-
-    return Math.max(initialRatio ?? 0, DEFAULT_RECOMPRESSION_THRESHOLD_RATIO);
-  }
-
-  /**
    * Plan which older attachments should be sent as previews + file ids so
    * attachment text fits under the compression threshold before context
    * engineering runs.
@@ -550,7 +509,7 @@ export class GeneralChatAgent implements Agent {
   ): string[] {
     const threshold = getCompressionThreshold({
       maxWindowToken: this.config.compressionConfig?.maxWindowToken,
-      thresholdRatio: this.getCompressionThresholdRatio(messages),
+      thresholdRatio: getCompressionThresholdRatio(this.config.compressionConfig, messages),
     });
     const { previewFileIds } = planAttachmentPreviews({
       messages,
@@ -565,23 +524,6 @@ export class GeneralChatAgent implements Agent {
     attachmentPreviewFileIds: string[],
   ): T {
     return attachmentPreviewFileIds.length > 0 ? { ...payload, attachmentPreviewFileIds } : payload;
-  }
-
-  private getCompressionBudgetPayload(messages: any[]) {
-    if (this.config.compressionConfig?.enabled === false) {
-      return undefined;
-    }
-
-    const existingSummary = this.findExistingSummary(messages);
-    const thresholdRatio = this.getCompressionThresholdRatio(messages);
-
-    return {
-      ...(existingSummary !== undefined && { existingSummary }),
-      ...(this.config.compressionConfig?.maxWindowToken !== undefined && {
-        maxWindowToken: this.config.compressionConfig.maxWindowToken,
-      }),
-      ...(thresholdRatio !== undefined && { thresholdRatio }),
-    };
   }
 
   /**
@@ -606,7 +548,7 @@ export class GeneralChatAgent implements Agent {
       payloadWithAllowedToolNames.tools,
       state,
     );
-    const compressionBudget = this.getCompressionBudgetPayload(messages);
+    const compressionBudget = getCompressionBudget(this.config.compressionConfig, messages);
 
     return {
       payload: this.withAttachmentPreviews(
@@ -669,7 +611,10 @@ export class GeneralChatAgent implements Agent {
           tools,
           state,
         );
-        const compressionBudget = this.getCompressionBudgetPayload(state.messages);
+        const compressionBudget = getCompressionBudget(
+          this.config.compressionConfig,
+          state.messages,
+        );
 
         return {
           payload: this.withAttachmentPreviews(
@@ -1104,7 +1049,7 @@ export class GeneralChatAgent implements Agent {
             currentTokenCount: compressionRequiredPayload.currentTokenCount,
             existingSummary:
               compressionRequiredPayload.existingSummary ??
-              this.findExistingSummary(compressionRequiredPayload.messages),
+              findExistingSummary(compressionRequiredPayload.messages),
             messages: compressionRequiredPayload.messages,
           },
           type: 'compress_context',

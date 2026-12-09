@@ -19,6 +19,7 @@ import type {
   InstructionExecutor,
 } from '../types';
 import { withLlmAttemptCount } from '../utils/llmCalls';
+import { getTurnStartCacheGapMs, isPromptCacheCold } from '../utils/promptCache';
 import { getLLMRetryDelayMs, shouldRetryLLM } from '../utils/runtimeRetry';
 import { shouldCompressAfterContextBuild } from '../utils/tokenCounter';
 import { finalizeCallLlmTurn, persistInterruptedCallLlmResult } from './callLlmFinalizer';
@@ -431,7 +432,15 @@ export const callLlm =
     // system/memory/document injections, tool resolution, and CE trimming) before
     // emitting `stream_start` or committing context replay.
     if (llmPayload.compressionBudget && context.contextAccounting) {
+      // A call after the provider cache TTL rewrites the whole prefix anyway, so a lower
+      // threshold compresses first and rebuilds the cache on the shorter context. Within the
+      // TTL the cached prefix is cheap to resend, so a long warm run keeps the window threshold.
+      const { cacheTtlMs } = llmPayload.compressionBudget;
+      const cacheCold =
+        cacheTtlMs !== undefined &&
+        isPromptCacheCold(getTurnStartCacheGapMs(llmPayload.messages, Date.now()), cacheTtlMs);
       const compressionCheck = shouldCompressAfterContextBuild({
+        cacheCold,
         contextAccounting: context.contextAccounting,
         messages: llmPayload.messages,
         options: llmPayload.compressionBudget,

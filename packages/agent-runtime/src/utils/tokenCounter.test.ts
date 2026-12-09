@@ -398,5 +398,81 @@ describe('tokenCounter', () => {
 
       expect(result.needsCompression).toBe(false);
     });
+
+    describe('cold-cache threshold', () => {
+      // 150k of history on a 200k window: under the 100k window threshold only once compressed.
+      const messages = [
+        mkMsg({ content: 'Start task', id: 'u1', role: 'user' }),
+        mkMsg({
+          id: 'a1',
+          metadata: { usage: { totalOutputTokens: 90_000 } as any } as any,
+          role: 'assistant',
+        }),
+        mkMsg({ content: 'Follow up', id: 'u2', role: 'user' }),
+      ];
+      const options = {
+        coldCacheThresholdTokens: 80_000,
+        driftMultiplier: 1,
+        maxWindowToken: 200_000,
+        thresholdRatio: 0.5,
+      };
+
+      it('compresses above the cold threshold once the cache has expired', () => {
+        const result = shouldCompressAfterContextBuild({
+          cacheCold: true,
+          contextAccounting: mkAccounting({ system: 2_000, total: 92_000 }),
+          messages,
+          options,
+        });
+
+        expect(result).toMatchObject({
+          needsCompression: true,
+          threshold: 80_000,
+          trigger: 'cold-cache',
+        });
+      });
+
+      it('keeps the window threshold while the cache is warm', () => {
+        const result = shouldCompressAfterContextBuild({
+          cacheCold: false,
+          contextAccounting: mkAccounting({ system: 2_000, total: 92_000 }),
+          messages,
+          options,
+        });
+
+        expect(result).toMatchObject({
+          needsCompression: false,
+          threshold: 100_000,
+          trigger: 'window',
+        });
+      });
+
+      it('does not compress a cold context below the cold threshold', () => {
+        const result = shouldCompressAfterContextBuild({
+          cacheCold: true,
+          contextAccounting: mkAccounting({ system: 2_000, total: 70_000 }),
+          messages,
+          options,
+        });
+
+        expect(result.needsCompression).toBe(false);
+        expect(result.trigger).toBe('cold-cache');
+      });
+
+      it('keeps a window threshold that is already lower', () => {
+        const result = shouldCompressAfterContextBuild({
+          cacheCold: true,
+          contextAccounting: mkAccounting({ system: 2_000, total: 70_000 }),
+          messages,
+          options: { ...options, maxWindowToken: 128_000 },
+        });
+
+        expect(result).toMatchObject({
+          needsCompression: true,
+          threshold: 64_000,
+          trigger: 'window',
+        });
+      });
+    });
   });
 });

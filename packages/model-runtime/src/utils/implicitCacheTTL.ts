@@ -50,3 +50,31 @@ export const resolveImplicitCacheTTLSeconds = (model: string): number | undefine
   const id = model.toLowerCase().split('/').pop() ?? '';
   return IMPLICIT_CACHE_TTL_SECONDS.find(({ pattern }) => pattern.test(id))?.ttlSeconds;
 };
+
+/** Anthropic's `cache_control` lifetime without an explicit TTL; LobeHub never requests `1h`. */
+const CLAUDE_PROMPT_CACHE_TTL_SECONDS = 300;
+
+/**
+ * Resolves how long a model's prompt cache stays warm after a request, in seconds, before the
+ * request is sent.
+ *
+ * Use when:
+ * - Deciding whether an idle conversation's next call still reads its cached prefix, e.g. the
+ *   agent runtime's cold-cache compression trigger.
+ *
+ * Expects:
+ * - `model` as sent upstream; a vendor or region prefix (`anthropic/claude-…`,
+ *   `us.anthropic.claude-…`) is ignored.
+ *
+ * Returns:
+ * - 300 for Claude (5-minute ephemeral cache), the implicit lifetime for families listed in
+ *   {@link resolveImplicitCacheTTLSeconds}.
+ * - `undefined` for DeepSeek (hours-long disk cache) and unknown families, so callers never
+ *   declare a still-warm cache expired.
+ */
+export const resolvePromptCacheTTLSeconds = (model: string): number | undefined => {
+  const id = model.toLowerCase().split('/').pop() ?? '';
+  if (id.includes('claude-')) return CLAUDE_PROMPT_CACHE_TTL_SECONDS;
+
+  return resolveImplicitCacheTTLSeconds(model);
+};

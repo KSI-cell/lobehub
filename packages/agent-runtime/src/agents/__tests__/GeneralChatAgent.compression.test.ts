@@ -337,4 +337,95 @@ describe('Post-Context-Engine compression flow', () => {
     expect(stepResult.newState.pendingAssistantMessageId).toBe('asst-created-1');
     expect(stepResult.newState.llmCalls).toBe(0);
   });
+
+  describe('cold-cache threshold', () => {
+    const MINUTE = 60_000;
+
+    const createAgent = () =>
+      new GeneralChatAgent({
+        agentConfig: { maxSteps: 100 },
+        compressionConfig: {
+          cacheTtlMs: 5 * MINUTE,
+          enabled: true,
+          maxWindowToken: 200_000,
+          thresholdRatio: 0.5,
+        },
+        modelRuntimeConfig: { model: 'claude-sonnet-5-5', provider: 'lobehub' },
+        operationId: 'op-1',
+      });
+
+    const historyAt = (lastReplyAt: number) => [
+      { content: 'Analyze repo', createdAt: lastReplyAt - MINUTE, id: 'u1', role: 'user' },
+      {
+        content: 'Findings',
+        createdAt: lastReplyAt,
+        id: 'a1',
+        metadata: { usage: { totalOutputTokens: 90_000 } },
+        role: 'assistant',
+        updatedAt: lastReplyAt,
+      },
+      { content: 'Continue', id: 'u2', role: 'user' },
+    ];
+
+    const runTurnStart = async (messages: any[]) => {
+      const agent = createAgent();
+      const state = createMockState({ messages });
+      const callInstruction = (await agent.runner(
+        createMockContext('user_input', { model: 'claude-sonnet-5-5', provider: 'lobehub' }),
+        state,
+      )) as AgentInstructionCallLLM;
+      const { host, runAttempt } = createMockHost(createAccounting(75_000, 2_000));
+      const execResult = await callLlm(host)(callInstruction, state);
+      return { callInstruction, execResult, runAttempt };
+    };
+
+    it('compresses a ~94k context (75k × 1.25 drift) first when the turn starts after the cache TTL', async () => {
+      const { callInstruction, execResult, runAttempt } = await runTurnStart(
+        historyAt(Date.now() - 10 * MINUTE),
+      );
+
+      expect(callInstruction.payload.compressionBudget).toMatchObject({
+        cacheTtlMs: 5 * MINUTE,
+        coldCacheThresholdTokens: 80_000,
+      });
+      expect(runAttempt).not.toHaveBeenCalled();
+      expect(execResult.nextContext?.phase).toBe('compression_required');
+    });
+
+    it('sends the same context uncompressed while the cache is warm', async () => {
+      const { execResult, runAttempt } = await runTurnStart(historyAt(Date.now() - MINUTE));
+
+      expect(runAttempt).toHaveBeenCalledTimes(1);
+      expect(execResult.nextContext?.phase).not.toBe('compression_required');
+    });
+
+    it('does not interrupt a running turn whatever the gap since the previous turn', async () => {
+      const { execResult, runAttempt } = await runTurnStart([
+        ...historyAt(Date.now() - 30 * MINUTE),
+        // Appended in memory by this run, without timestamps
+        { content: '', id: 'a2', role: 'assistant', tool_calls: [] },
+      ]);
+
+      expect(runAttempt).toHaveBeenCalledTimes(1);
+      expect(execResult.nextContext?.phase).not.toBe('compression_required');
+    });
+
+    it('leaves the cold-cache trigger off without a known cache TTL', async () => {
+      const agent = new GeneralChatAgent({
+        agentConfig: { maxSteps: 100 },
+        compressionConfig: { enabled: true, maxWindowToken: 200_000 },
+        operationId: 'op-1',
+      });
+      const state = createMockState({ messages: historyAt(Date.now() - 10 * MINUTE) as any });
+      const callInstruction = (await agent.runner(
+        createMockContext('user_input', { model: 'claude-sonnet-5-5', provider: 'lobehub' }),
+        state,
+      )) as AgentInstructionCallLLM;
+
+      expect(callInstruction.payload.compressionBudget).not.toHaveProperty('cacheTtlMs');
+      expect(callInstruction.payload.compressionBudget).not.toHaveProperty(
+        'coldCacheThresholdTokens',
+      );
+    });
+  });
 });

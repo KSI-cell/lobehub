@@ -1,4 +1,4 @@
-import type { Pricing } from './types';
+import type { AiModelSettings, Pricing } from './types';
 
 /**
  * Ceiling for a model's compression window when its pricing has no long-context tier. A 1M card
@@ -25,20 +25,27 @@ const readFirstInputTierLimit = (pricing: Pricing | undefined): number | undefin
  * - `contextWindowTokens` is the card's hard limit, which stays the request ceiling.
  *
  * Returns:
- * - The hard limit capped by the first text-input pricing tier (e.g. GPT-5.5's 272k, Gemini 3.1
- *   Pro's 200k), so a run stays on the base rate; without such a tier, capped at
+ * - `settings.compressionWindowTokens` when the card sets one, capped at the hard limit.
+ * - Otherwise the hard limit capped by the first text-input pricing tier (e.g. GPT-5.5's 272k,
+ *   Gemini 3.1 Pro's 200k), so a run stays on the base rate; without such a tier, capped at
  *   {@link DEFAULT_COMPRESSION_WINDOW_TOKENS}.
  * - `undefined` when the card has no hard limit.
  */
 export const resolveCompressionWindowTokens = ({
   contextWindowTokens,
   pricing,
+  settings,
 }: {
   contextWindowTokens?: number;
   pricing?: Pricing;
+  settings?: Pick<AiModelSettings, 'compressionWindowTokens'>;
 }): number | undefined => {
   if (!contextWindowTokens) return;
 
-  const cap = readFirstInputTierLimit(pricing) ?? DEFAULT_COMPRESSION_WINDOW_TOKENS;
+  const override = settings?.compressionWindowTokens;
+  const cap =
+    override && override > 0
+      ? override
+      : (readFirstInputTierLimit(pricing) ?? DEFAULT_COMPRESSION_WINDOW_TOKENS);
   return Math.min(contextWindowTokens, cap);
 };
